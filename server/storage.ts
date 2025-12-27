@@ -1,38 +1,64 @@
-import { type User, type InsertUser } from "@shared/schema";
-import { randomUUID } from "crypto";
-
-// modify the interface with any CRUD methods
-// you might need
+import { users, messages, type User, type Message, type InsertUser } from "@shared/schema";
+import { db } from "./db";
+import { eq, desc } from "drizzle-orm";
 
 export interface IStorage {
-  getUser(id: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
+  getUser(id: number): Promise<User | undefined>;
+  getUserByAddress(address: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
+  updateUserNonce(id: number, nonce: string): Promise<User>;
+  
+  getMessages(): Promise<Message[]>;
+  createMessage(userId: number, content: string): Promise<Message>;
 }
 
-export class MemStorage implements IStorage {
-  private users: Map<string, User>;
-
-  constructor() {
-    this.users = new Map();
+export class DatabaseStorage implements IStorage {
+  async getUser(id: number): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.id, id));
+    return user;
   }
 
-  async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
-  }
-
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
+  async getUserByAddress(address: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.address, address));
+    return user;
   }
 
   async createUser(insertUser: InsertUser): Promise<User> {
-    const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
+    const [user] = await db.insert(users).values(insertUser).returning();
     return user;
+  }
+
+  async updateUserNonce(id: number, nonce: string): Promise<User> {
+    const [user] = await db.update(users)
+      .set({ nonce })
+      .where(eq(users.id, id))
+      .returning();
+    return user;
+  }
+
+  async getMessages(): Promise<Message[]> {
+    return await db.query.messages.findMany({
+      orderBy: desc(messages.createdAt),
+      limit: 50,
+      with: {
+        user: true,
+      }
+    }).then(msgs => msgs.reverse());
+  }
+
+  async createMessage(userId: number, content: string): Promise<Message> {
+    const [message] = await db.insert(messages)
+      .values({ userId, content })
+      .returning();
+    
+    // Fetch with user relation
+    return await db.query.messages.findFirst({
+      where: eq(messages.id, message.id),
+      with: {
+        user: true,
+      }
+    }) as Message;
   }
 }
 
-export const storage = new MemStorage();
+export const storage = new DatabaseStorage();
